@@ -1136,7 +1136,11 @@ func normalizeModels(data []byte, profile config.Profile) map[string]any {
 			continue
 		}
 		seen[id] = true
-		models = append(models, map[string]any{"id": id, "type": "model", "display_name": id})
+		m := map[string]any{"id": id, "type": "model", "display_name": id}
+		if ctxLen, ok := obj["context_length"]; ok {
+			m["context_length"] = ctxLen
+		}
+		models = append(models, m)
 	}
 	return map[string]any{"data": models, "has_more": false}
 }
@@ -1144,7 +1148,7 @@ func normalizeModels(data []byte, profile config.Profile) map[string]any {
 func configuredModels(profile config.Profile) map[string]any {
 	seen := map[string]bool{}
 	var models []map[string]any
-	add := func(id string, display string) {
+	add := func(id string, display string, resolved string) {
 		if id == "" || seen[id] {
 			return
 		}
@@ -1152,19 +1156,63 @@ func configuredModels(profile config.Profile) map[string]any {
 		if display == "" {
 			display = id
 		}
-		models = append(models, map[string]any{"id": id, "type": "model", "display_name": display})
+		m := map[string]any{"id": id, "type": "model", "display_name": display}
+		if ctxLen := parseContextLength(resolved); ctxLen > 0 {
+			m["context_length"] = ctxLen
+		}
+		models = append(models, m)
 	}
-	add("claude-sonnet-4-5", "Claude Sonnet -> "+profile.ResolveModel("claude-sonnet-4-5"))
-	add("claude-haiku-4-5", "Claude Haiku -> "+profile.ResolveModel("claude-haiku-4-5"))
-	add("claude-opus-4-7", "Claude Opus -> "+profile.ResolveModel("claude-opus-4-7"))
-	add(profile.DefaultModel, "Default -> "+profile.ResolveModel(""))
+
+	sonnetModel := profile.ResolveModel("claude-sonnet-4-5")
+	add("claude-sonnet-4-5", "Claude Sonnet -> "+sonnetModel, sonnetModel)
+	haikuModel := profile.ResolveModel("claude-haiku-4-5")
+	add("claude-haiku-4-5", "Claude Haiku -> "+haikuModel, haikuModel)
+	opusModel := profile.ResolveModel("claude-opus-4-7")
+	add("claude-opus-4-7", "Claude Opus -> "+opusModel, opusModel)
+
+	defaultModel := profile.ResolveModel("")
+	add(profile.DefaultModel, "Default -> "+defaultModel, defaultModel)
 	for alias, target := range profile.ModelAliases {
-		add(alias, alias+" -> "+target)
+		add(alias, alias+" -> "+target, target)
 	}
 	for _, id := range profile.MessageModels {
-		add(id, "Messages -> "+id)
+		add(id, "Messages -> "+id, id)
 	}
 	return map[string]any{"data": models, "has_more": false}
+}
+
+// parseContextLength extracts context window size from a model identifier
+// that may carry a suffix like [1M], [128K], [32K]. Returns 0 if no suffix
+// is found.
+//
+//	parseContextLength("deepseek-v4-flash[1M]")   → 1000000
+//	parseContextLength("deepseek-v4-pro[128K]")   → 128000
+//	parseContextLength("kimi-k2.6")               → 0
+func parseContextLength(modelID string) int {
+	closeBracket := strings.LastIndex(modelID, "]")
+	openBracket := strings.LastIndex(modelID, "[")
+	if openBracket < 0 || closeBracket <= openBracket {
+		return 0
+	}
+	suffix := modelID[openBracket+1 : closeBracket]
+	suffix = strings.ToUpper(strings.TrimSpace(suffix))
+	if len(suffix) < 2 {
+		return 0
+	}
+	unit := suffix[len(suffix)-1]
+	numStr := suffix[:len(suffix)-1]
+	num, err := strconv.Atoi(numStr)
+	if err != nil || num <= 0 {
+		return 0
+	}
+	switch unit {
+	case 'M':
+		return num * 1000000
+	case 'K':
+		return num * 1000
+	default:
+		return 0
+	}
 }
 
 func (s *Server) addHistoryEntry(method, path string, status int, duration time.Duration, model, route string) {
