@@ -56,16 +56,17 @@ type Config struct {
 // support Anthropic's prompt caching metrics. This affects used_percentage
 // calculations in downstream tools like Claude Code's status line.
 type Profile struct {
-	APIKeyEnv        string            `json:"api_key_env"`       // Environment variable name for API key
-	APIKey           string            `json:"api_key,omitempty"` // Direct API key (takes precedence over APIKeyEnv)
-	DefaultModel     string            `json:"default_model,omitempty"`
-	ModelAliases     map[string]string `json:"model_aliases,omitempty"`      // Model name mappings (e.g., "sonnet" -> "deepseek-v4-pro")
-	MessageModels    []string          `json:"message_models,omitempty"`     // Models using Anthropic native endpoint (bypass OpenAI conversion)
-	FallbackChain    []string          `json:"fallback_chain,omitempty"`     // Automatic fallback models on failure
-	Headers          map[string]string `json:"headers,omitempty"`            // Custom headers for upstream requests
-	AuthMode         string            `json:"auth_mode,omitempty"`          // How the proxy authenticates to this upstream: "bearer" (default) | "x-api-key" | "both"
-	QuotaCookie      string            `json:"quota_cookie,omitempty"`       // OpenCode Go auth cookie for quota display
-	QuotaWorkspaceID string            `json:"quota_workspace_id,omitempty"` // OpenCode Go workspace ID for quota display
+	APIKeyEnv           string            `json:"api_key_env"`       // Environment variable name for API key
+	APIKey              string            `json:"api_key,omitempty"` // Direct API key (takes precedence over APIKeyEnv)
+	DefaultModel        string            `json:"default_model,omitempty"`
+	ModelAliases        map[string]string `json:"model_aliases,omitempty"`        // Model name mappings (e.g., "sonnet" -> "deepseek-v4-pro")
+	ModelContextLengths map[string]int    `json:"model_context_lengths,omitempty"` // Per-model context window override (resolved model name -> tokens)
+	MessageModels       []string          `json:"message_models,omitempty"`       // Models using Anthropic native endpoint (bypass OpenAI conversion)
+	FallbackChain       []string          `json:"fallback_chain,omitempty"`       // Automatic fallback models on failure
+	Headers             map[string]string `json:"headers,omitempty"`              // Custom headers for upstream requests
+	AuthMode            string            `json:"auth_mode,omitempty"`            // How the proxy authenticates to this upstream: "bearer" (default) | "x-api-key" | "both"
+	QuotaCookie         string            `json:"quota_cookie,omitempty"`         // OpenCode Go auth cookie for quota display
+	QuotaWorkspaceID    string            `json:"quota_workspace_id,omitempty"`   // OpenCode Go workspace ID for quota display
 }
 
 func DefaultPath() (string, error) {
@@ -99,6 +100,21 @@ func Example() Config {
 			"qwen35":   "qwen3.5-plus",
 			"sonnet":   "deepseek-v4-pro",
 			"haiku":    "deepseek-v4-flash",
+		},
+		ModelContextLengths: map[string]int{
+			"deepseek-v4-flash": 1000000,
+			"deepseek-v4-pro":   1000000,
+			"kimi-k2.6":         131072,
+			"kimi-k2.5":         131072,
+			"qwen3.6-plus":      131072,
+			"qwen3.5-plus":      131072,
+			"glm-5.1":           131072,
+			"glm-5":             131072,
+			"minimax-m2.7":      1000000,
+			"minimax-m2.5":      1000000,
+			"hy3-preview":       131072,
+			"mimo-v2.5-pro":     131072,
+			"mimo-v2.5":         131072,
 		},
 		MessageModels:    []string{"minimax-m2.5", "minimax-m2.7"},
 		FallbackChain:    []string{"kimi-k2.6", "qwen3.6-plus", "deepseek-v4-flash"},

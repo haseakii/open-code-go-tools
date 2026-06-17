@@ -1157,7 +1157,14 @@ func configuredModels(profile config.Profile) map[string]any {
 			display = id
 		}
 		m := map[string]any{"id": id, "type": "model", "display_name": display}
-		if ctxLen := parseContextLength(resolved); ctxLen > 0 {
+		ctxLen := 0
+		if profile.ModelContextLengths != nil {
+			ctxLen = profile.ModelContextLengths[resolved]
+		}
+		if ctxLen <= 0 {
+			ctxLen = parseContextLength(resolved)
+		}
+		if ctxLen > 0 {
 			m["context_length"] = ctxLen
 		}
 		models = append(models, m)
@@ -1323,14 +1330,15 @@ func (s *Server) apiProfiles(w http.ResponseWriter, r *http.Request) {
 	masked := make(map[string]any, len(s.config.Profiles))
 	for name, p := range s.config.Profiles {
 		masked[name] = map[string]any{
-			"api_key_env":        p.APIKeyEnv,
-			"api_key":            maskAPIKey(p.APIKey),
-			"api_key_configured": p.APIKeyValue() != "",
-			"default_model":      p.DefaultModel,
-			"model_aliases":      p.ModelAliases,
-			"message_models":     p.MessageModels,
-			"fallback_chain":     p.FallbackChain,
-			"headers":            p.Headers,
+			"api_key_env":           p.APIKeyEnv,
+			"api_key":               maskAPIKey(p.APIKey),
+			"api_key_configured":    p.APIKeyValue() != "",
+			"default_model":         p.DefaultModel,
+			"model_aliases":         p.ModelAliases,
+			"model_context_lengths": p.ModelContextLengths,
+			"message_models":        p.MessageModels,
+			"fallback_chain":        p.FallbackChain,
+			"headers":               p.Headers,
 		}
 	}
 
@@ -1386,6 +1394,7 @@ func (s *Server) apiSetKey(w http.ResponseWriter, r *http.Request) {
 		APIKey                  string            `json:"api_key"`
 		DefaultModel            string            `json:"default_model"`
 		ModelAliases            map[string]string `json:"model_aliases"`
+		ModelContextLengths     map[string]int    `json:"model_context_lengths"`
 		RequestTimeoutSeconds   int               `json:"request_timeout_seconds"`
 		MaxThinkingBudgetTokens int               `json:"max_thinking_budget_tokens"`
 		Upstream                string            `json:"upstream"`
@@ -1457,6 +1466,9 @@ func (s *Server) apiSetKey(w http.ResponseWriter, r *http.Request) {
 		for k, v := range req.ModelAliases {
 			p.ModelAliases[k] = v
 		}
+	}
+	if req.ModelContextLengths != nil {
+		p.ModelContextLengths = req.ModelContextLengths
 	}
 	s.config.Profiles[profileName] = p
 	if req.RequestTimeoutSeconds != 0 {

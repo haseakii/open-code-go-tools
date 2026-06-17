@@ -248,8 +248,8 @@ func (a *App) localProxyAuthToken() string {
 	return ""
 }
 
-// SaveProfileConfig saves API key, model aliases, proxy, timeout, thinking, and quota settings.
-func (a *App) SaveProfileConfig(profileName, apiKey, defaultModel, sonnetAlias, haikuAlias, opusAlias, timeoutSeconds, thinkingBudgetTokens, listenAddr, upstream, rateLimitPerSecond, rateLimitBurst, rateLimitPerMinute, claudeEnvJSON, quotaCookie, quotaWorkspaceID string) string {
+// SaveProfileConfig saves API key, model aliases, context lengths, proxy, timeout, thinking, and quota settings.
+func (a *App) SaveProfileConfig(profileName, apiKey, defaultModel, sonnetAlias, haikuAlias, opusAlias, timeoutSeconds, thinkingBudgetTokens, listenAddr, upstream, rateLimitPerSecond, rateLimitBurst, rateLimitPerMinute, claudeEnvJSON, modelContextLengthsJSON, quotaCookie, quotaWorkspaceID string) string {
 	// 1. Resolve path
 	path, err := config.DefaultPath()
 	if err != nil {
@@ -335,6 +335,13 @@ func (a *App) SaveProfileConfig(profileName, apiKey, defaultModel, sonnetAlias, 
 			return "Claude env template must be a JSON object with string values"
 		}
 		cfg.ClaudeEnv = claudeEnv
+	}
+	if strings.TrimSpace(modelContextLengthsJSON) != "" {
+		ctxLengths := map[string]int{}
+		if err := json.Unmarshal([]byte(modelContextLengthsJSON), &ctxLengths); err != nil {
+			return "model context lengths must be a JSON object with integer values"
+		}
+		p.ModelContextLengths = ctxLengths
 	}
 	if strings.TrimSpace(quotaCookie) != "" {
 		p.QuotaCookie = quotaCookie

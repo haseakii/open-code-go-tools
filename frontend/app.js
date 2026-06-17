@@ -927,6 +927,9 @@ function cacheDom() {
     dom.inputSonnetMapping = document.getElementById('mapping-sonnet-input');
     dom.inputHaikuMapping = document.getElementById('mapping-haiku-input');
     dom.inputOpusMapping = document.getElementById('mapping-opus-input');
+    dom.inputCtxLengthSonnet = document.getElementById('ctxlength-sonnet-input');
+    dom.inputCtxLengthHaiku = document.getElementById('ctxlength-haiku-input');
+    dom.inputCtxLengthOpus = document.getElementById('ctxlength-opus-input');
     dom.inputCloseBehavior = document.getElementById('close-behavior-input');
     dom.inputLogEnabled = document.getElementById('log-enabled-input');
     dom.inputLogDirectory = document.getElementById('log-directory-input');
@@ -1716,8 +1719,19 @@ function applyDynamicClaudeEnv(env, client) {
     } else {
         env.ANTHROPIC_API_KEY = 'ocgt-local-proxy';
     }
-    
+
     return env;
+}
+
+function buildModelContextLengths(sonnetModel, haikuModel, opusModel) {
+    const result = {};
+    const sonnetVal = dom.inputCtxLengthSonnet ? parseInt(dom.inputCtxLengthSonnet.value) : 0;
+    const haikuVal = dom.inputCtxLengthHaiku ? parseInt(dom.inputCtxLengthHaiku.value) : 0;
+    const opusVal = dom.inputCtxLengthOpus ? parseInt(dom.inputCtxLengthOpus.value) : 0;
+    if (sonnetVal > 0 && sonnetModel) result[sonnetModel] = sonnetVal;
+    if (haikuVal > 0 && haikuModel) result[haikuModel] = haikuVal;
+    if (opusVal > 0 && opusModel) result[opusModel] = opusVal;
+    return result;
 }
 
 function buildClaudeEnvForClient(client) {
@@ -1870,6 +1884,10 @@ async function loadProfiles() {
             setSelectValue(dom.inputSonnetMapping, aliases.sonnet || '');
             setSelectValue(dom.inputHaikuMapping, aliases.haiku || '');
             setSelectValue(dom.inputOpusMapping, aliases.opus || '');
+            const ctxLengths = activeProfile.model_context_lengths || {};
+            if (dom.inputCtxLengthSonnet) dom.inputCtxLengthSonnet.value = ctxLengths[aliases.sonnet || ''] || '';
+            if (dom.inputCtxLengthHaiku) dom.inputCtxLengthHaiku.value = ctxLengths[aliases.haiku || ''] || '';
+            if (dom.inputCtxLengthOpus) dom.inputCtxLengthOpus.value = ctxLengths[aliases.opus || ''] || '';
             if (dom.inputQuotaCookie) dom.inputQuotaCookie.value = activeProfile.quota_cookie || ''; 
             if (dom.inputQuotaWorkspace) dom.inputQuotaWorkspace.value = activeProfile.quota_workspace_id || '';
         }
@@ -1961,6 +1979,9 @@ function getSettingsSnapshot() {
         rateMinute: dom.inputRateMinute ? dom.inputRateMinute.value : '',
         quotaCookie: dom.inputQuotaCookie ? dom.inputQuotaCookie.value : '',
         quotaWorkspace: dom.inputQuotaWorkspace ? dom.inputQuotaWorkspace.value : '',
+        ctxLengthSonnet: dom.inputCtxLengthSonnet ? dom.inputCtxLengthSonnet.value : '',
+        ctxLengthHaiku: dom.inputCtxLengthHaiku ? dom.inputCtxLengthHaiku.value : '',
+        ctxLengthOpus: dom.inputCtxLengthOpus ? dom.inputCtxLengthOpus.value : '',
         claudeEnvTemplate: dom.inputClaudeEnvTemplate ? dom.inputClaudeEnvTemplate.value : '',
         envDisableNonEssential: dom.envDisableNonEssential ? dom.envDisableNonEssential.checked : true,
         envEnableToolSearch: dom.envEnableToolSearch ? dom.envEnableToolSearch.checked : true,
@@ -1995,6 +2016,9 @@ function restoreSettingsFromSnapshot(snapshot) {
     if (dom.inputRateMinute) dom.inputRateMinute.value = snapshot.rateMinute || '';
     if (dom.inputQuotaCookie) dom.inputQuotaCookie.value = snapshot.quotaCookie || '';
     if (dom.inputQuotaWorkspace) dom.inputQuotaWorkspace.value = snapshot.quotaWorkspace || '';
+    if (dom.inputCtxLengthSonnet) dom.inputCtxLengthSonnet.value = snapshot.ctxLengthSonnet || '';
+    if (dom.inputCtxLengthHaiku) dom.inputCtxLengthHaiku.value = snapshot.ctxLengthHaiku || '';
+    if (dom.inputCtxLengthOpus) dom.inputCtxLengthOpus.value = snapshot.ctxLengthOpus || '';
     if (dom.inputClaudeEnvTemplate) dom.inputClaudeEnvTemplate.value = snapshot.claudeEnvTemplate || '{}';
     if (dom.inputCloseBehavior) dom.inputCloseBehavior.value = normalizeCloseBehavior(snapshot.closeBehavior);
     clearFieldErrors();
@@ -2361,7 +2385,8 @@ function setupSettingsHandlers() {
         dom.inputRateLimit, dom.inputRateBurst, dom.inputRateMinute, dom.inputClaudeEnvTemplate,
         dom.envDisableNonEssential, dom.envEnableToolSearch, dom.envDisableAttribution, dom.envDisableThinking,
         dom.envMaxOutputTokens, dom.envMaxMcpTokens, dom.envApiTimeout, dom.envMcpTimeout,
-        dom.inputCloseBehavior
+        dom.inputCloseBehavior,
+        dom.inputCtxLengthSonnet, dom.inputCtxLengthHaiku, dom.inputCtxLengthOpus
     ];
     settingsInputs.forEach(el => {
         if (!el) return;
@@ -2596,7 +2621,8 @@ async function handleSaveConfig() {
     if (app) {
         try {
             const claudeEnvJSON = JSON.stringify(claudeEnvTemplate);
-            const res = await app.SaveProfileConfig(pName, key, defModel, sonnet, haiku, opus, timeoutSeconds, thinkingBudget, listenAddr, upstream, rateLimit, rateBurst, rateMinute || '0', claudeEnvJSON, quotaCookie, quotaWorkspace);
+            const ctxLengthsJSON = JSON.stringify(buildModelContextLengths(sonnet, haiku, opus));
+            const res = await app.SaveProfileConfig(pName, key, defModel, sonnet, haiku, opus, timeoutSeconds, thinkingBudget, listenAddr, upstream, rateLimit, rateBurst, rateMinute || '0', claudeEnvJSON, ctxLengthsJSON, quotaCookie, quotaWorkspace);
             if (res === 'success') {
                 if (dom.inputCloseBehavior && typeof app.SavePreferences === 'function') {
                     const prefRes = await app.SavePreferences(normalizeCloseBehavior(dom.inputCloseBehavior.value));
@@ -2627,6 +2653,7 @@ async function handleSaveConfig() {
                 body: JSON.stringify({
                     profile: pName, api_key: key, default_model: defModel,
                     model_aliases: { sonnet, haiku, opus },
+                    model_context_lengths: buildModelContextLengths(sonnet, haiku, opus),
                     request_timeout_seconds: timeoutNumber,
                     max_thinking_budget_tokens: Number(thinkingBudget),
                     upstream,
