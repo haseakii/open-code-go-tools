@@ -453,15 +453,20 @@ func (s *Server) messages(w http.ResponseWriter, r *http.Request) {
 	}
 	payload.Model = profile.ResolveModel(payload.Model)
 
-	// Headroom compression: compress messages before forwarding if enabled
+	// Headroom compression: compress messages before forwarding if enabled.
+	// On success, both payload.Messages and data are updated to keep the
+	// two forwarding paths (Anthropic uses data, OpenAI uses payload) consistent.
 	if compressed, compressErr := s.callHeadroomCompress(r.Context(), payload.Messages); compressErr == nil {
 		payload.Messages = compressed
-		// Replace only the "messages" key in the original JSON body to preserve
-		// any unknown fields the upstream may rely on.
 		var raw map[string]any
-		if err := json.Unmarshal(data, &raw); err == nil {
+		if err := json.Unmarshal(data, &raw); err != nil {
+			log.Printf("[Compress] failed to unmarshal original body for message replacement: %v", err)
+		} else {
 			raw["messages"] = compressed
-			if newData, err := json.Marshal(raw); err == nil {
+			newData, err := json.Marshal(raw)
+			if err != nil {
+				log.Printf("[Compress] failed to re-marshal body after compression: %v", err)
+			} else {
 				data = newData
 			}
 		}
@@ -527,9 +532,13 @@ func (s *Server) callHeadroomCompress(ctx context.Context, msgs []anthropicMsg) 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, MaxBodySize))
 	if err != nil {
 		return nil, fmt.Errorf("compress read: %w", err)
+	}
+
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("compress service returned status %d: %s", resp.StatusCode, truncateForLog(respBody, 512))
 	}
 
 	var result struct {
@@ -537,7 +546,7 @@ func (s *Server) callHeadroomCompress(ctx context.Context, msgs []anthropicMsg) 
 		Error      string         `json:"error,omitempty"`
 	}
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil, fmt.Errorf("compress unmarshal: %w", err)
+		return nil, fmt.Errorf("compress unmarshal: %w (body: %s)", err, truncateForLog(respBody, 512))
 	}
 	if result.Error != "" {
 		return nil, fmt.Errorf("compress error: %s", result.Error)
@@ -550,6 +559,14 @@ func (s *Server) callHeadroomCompress(ctx context.Context, msgs []anthropicMsg) 
 		len(msgs), len(result.Compressed),
 		100*(1-float64(len(result.Compressed))/float64(len(msgs))))
 	return result.Compressed, nil
+}
+
+// truncateForLog returns at most maxLen bytes of b as a trimmed string for log diagnostics.
+func truncateForLog(b []byte, maxLen int) string {
+	if len(b) > maxLen {
+		b = b[:maxLen]
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func (s *Server) forwardAnthropicMessages(w http.ResponseWriter, r *http.Request, profile config.Profile, payload anthropicRequest, original []byte) {

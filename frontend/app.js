@@ -2689,6 +2689,17 @@ async function handleSaveConfig() {
                 })
             });
             if (resp.ok) {
+                // Save Headroom compress settings via REST API
+                try {
+                    await apiFetch('/ocgt/api/compress/toggle', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            compress: dom.compressToggle ? dom.compressToggle.checked : false,
+                            endpoint: dom.compressEndpoint ? dom.compressEndpoint.value.trim() : 'http://127.0.0.1:8790'
+                        }),
+                    });
+                } catch (_) { /* non-critical */ }
                 setButtonState(dom.btnSaveAllConfig, 'success');
                 clearChangesDetected();
                 toastI18n('toast_saved', 'success');
