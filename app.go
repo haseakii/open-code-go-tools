@@ -172,13 +172,15 @@ func (a *App) startup(ctx context.Context) {
 		}
 		srv.SetConfigPath(defaultPath)
 		a.srv = srv
+		srv.SetCompressController(a)
 		if errStr := a.SyncConfiguredIntegrations(); errStr != "success" {
 			log.Println("[GUI proxy] integration resync error:", errStr)
 		}
 
 		// 5. Auto-start Headroom compress service if enabled
 		if cfg.Compress {
-			if err := a.startCompressService(emitError); err != nil {
+			if err := a.StartCompress(); err != nil {
+				emitError("压缩服务启动失败: " + err.Error())
 				log.Println("[GUI proxy] compress service start error:", err)
 			}
 		}
@@ -232,9 +234,22 @@ func (a *App) shutdown(ctx context.Context) {
 	}
 }
 
+// StartCompress implements proxy.CompressController. It launches the Headroom
+// compression subprocess; errors are logged and returned so the HTTP toggle
+// handler can surface them to the frontend.
+func (a *App) StartCompress() error {
+	return a.startCompressService()
+}
+
+// StopCompress implements proxy.CompressController. It gracefully terminates
+// the Headroom compression subprocess.
+func (a *App) StopCompress() {
+	a.stopCompressService()
+}
+
 // startCompressService launches the Headroom compression subprocess.
 // It writes the embedded Python script to a temp file and runs it with python.
-func (a *App) startCompressService(emitError func(string)) error {
+func (a *App) startCompressService() error {
 	// Write embedded script to temp file
 	tmpFile, err := os.CreateTemp("", "headroom-compress-*.py")
 	if err != nil {
@@ -248,33 +263,39 @@ func (a *App) startCompressService(emitError func(string)) error {
 	}
 	tmpFile.Close()
 
-	// Also try .exe version first (for PyInstaller standalone)
+	// Prefer a PyInstaller standalone .exe alongside the temp script if present;
+	// otherwise run via python interpreter.
+	var cmd *exec.Cmd
 	exePath := scriptPath[:len(scriptPath)-3] + ".exe"
-	// Determine Python executable (Windows may have py, python3, or python)
-	pythonExe := "python"
-	for _, candidate := range []string{"py", "python3", "python"} {
-		if path, err := exec.LookPath(candidate); err == nil {
-			pythonExe = path
-			break
-		}
-	}
-	cmd := exec.Command(pythonExe, scriptPath)
 	if _, err := os.Stat(exePath); err == nil {
+		os.Remove(scriptPath)
 		cmd = exec.Command(exePath)
-		os.Remove(scriptPath) // no longer needed
+	} else {
+		pythonExe := "python"
+		for _, candidate := range []string{"py", "python3", "python"} {
+			if path, err := exec.LookPath(candidate); err == nil {
+				pythonExe = path
+				break
+			}
+		}
+		cmd = exec.Command(pythonExe, scriptPath)
 	}
 
 	cmd.Stdout = log.Writer()
 	cmd.Stderr = log.Writer()
 
 	if err := cmd.Start(); err != nil {
-		os.Remove(scriptPath)
+		if _, statErr := os.Stat(scriptPath); statErr == nil {
+			os.Remove(scriptPath)
+		}
 		return fmt.Errorf("start compress: %w", err)
 	}
 
 	a.compressCmd = cmd
 	a.compressCleanup = func() {
-		_ = os.Remove(scriptPath)
+		if _, statErr := os.Stat(scriptPath); statErr == nil {
+			_ = os.Remove(scriptPath)
+		}
 	}
 
 	log.Printf("[Compress] Headroom compress service started (PID %d)", cmd.Process.Pid)

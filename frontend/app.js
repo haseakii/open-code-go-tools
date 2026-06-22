@@ -939,6 +939,8 @@ function cacheDom() {
     dom.btnSaveAllConfig = document.getElementById('save-all-config-btn');
     dom.compressToggle = document.getElementById('compress-toggle');
     dom.compressEndpoint = document.getElementById('compress-endpoint-input');
+    dom.compressStatusDot = document.getElementById('compress-status-dot');
+    dom.compressStatusText = document.getElementById('compress-status-text');
 
     const syncModelsBtn = document.getElementById('btn-sync-models');
     if (syncModelsBtn) {
@@ -1736,6 +1738,31 @@ function buildModelContextLengths(sonnetModel, haikuModel, opusModel) {
     return result;
 }
 
+async function refreshCompressHealth() {
+    if (!dom.compressStatusDot || !dom.compressStatusText) return;
+    const setIndicator = (color, text) => {
+        dom.compressStatusDot.style.background = color;
+        dom.compressStatusText.textContent = text;
+    };
+    try {
+        const resp = await apiFetch('/ocgt/api/compress/health');
+        if (!resp.ok) {
+            setIndicator('#ef4444', '检查失败');
+            return;
+        }
+        const data = await resp.json();
+        if (!data.enabled) {
+            setIndicator('var(--text-2)', '未启用');
+        } else if (data.running) {
+            setIndicator('#10b981', '运行中');
+        } else {
+            setIndicator('#f59e0b', `未运行${data.error ? '：' + data.error : ''}`);
+        }
+    } catch (err) {
+        setIndicator('#ef4444', '检查失败：' + err.message);
+    }
+}
+
 function buildClaudeEnvForClient(client) {
     const env = parseClaudeEnvTemplate();
     return applyDynamicClaudeEnv(env, client || 'claude-code-cli');
@@ -1851,6 +1878,9 @@ async function loadStatus() {
             if (textSpan) textSpan.textContent = t('status_connected_no_key');
 
         }
+
+        // Refresh compress service health indicator (async, non-blocking)
+        refreshCompressHealth();
 
         return true;
 
@@ -2639,7 +2669,7 @@ async function handleSaveConfig() {
             if (res === 'success') {
                 // Save Headroom compress settings via REST API
                 try {
-                    await apiFetch('/ocgt/api/compress/toggle', {
+                    const compressResp = await apiFetch('/ocgt/api/compress/toggle', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -2647,7 +2677,14 @@ async function handleSaveConfig() {
                             endpoint: dom.compressEndpoint ? dom.compressEndpoint.value.trim() : 'http://127.0.0.1:8790'
                         }),
                     });
+                    if (compressResp.ok) {
+                        const compressData = await compressResp.json();
+                        if (compressData.warning) {
+                            toast(compressData.warning, 'warning');
+                        }
+                    }
                 } catch (_) { /* non-critical */ }
+                refreshCompressHealth();
                 if (dom.inputCloseBehavior && typeof app.SavePreferences === 'function') {
                     const prefRes = await app.SavePreferences(normalizeCloseBehavior(dom.inputCloseBehavior.value));
                     if (prefRes !== 'success') throw new Error(prefRes);
@@ -2691,7 +2728,7 @@ async function handleSaveConfig() {
             if (resp.ok) {
                 // Save Headroom compress settings via REST API
                 try {
-                    await apiFetch('/ocgt/api/compress/toggle', {
+                    const compressResp = await apiFetch('/ocgt/api/compress/toggle', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -2699,7 +2736,14 @@ async function handleSaveConfig() {
                             endpoint: dom.compressEndpoint ? dom.compressEndpoint.value.trim() : 'http://127.0.0.1:8790'
                         }),
                     });
+                    if (compressResp.ok) {
+                        const compressData = await compressResp.json();
+                        if (compressData.warning) {
+                            toast(compressData.warning, 'warning');
+                        }
+                    }
                 } catch (_) { /* non-critical */ }
+                refreshCompressHealth();
                 setButtonState(dom.btnSaveAllConfig, 'success');
                 clearChangesDetected();
                 toastI18n('toast_saved', 'success');

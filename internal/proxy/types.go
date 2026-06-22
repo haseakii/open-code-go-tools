@@ -77,6 +77,26 @@ type Server struct {
 	// Quota monitoring — cached quota data from OpenCode Go RPC.
 	quotaData  *quota.QuotaData
 	quotaMu    sync.RWMutex
+
+	// CompressController manages the Headroom compression subprocess lifecycle.
+	// Injected by the App layer via SetCompressController; nil in pure-server usage.
+	compressCtl CompressController
+}
+
+// CompressController manages the Headroom compression subprocess lifecycle.
+// Implemented by the App layer to bridge HTTP toggle requests to the subprocess.
+type CompressController interface {
+	// StartCompress launches the compression subprocess. Returns an error if
+	// the subprocess fails to start (e.g. Python not installed).
+	StartCompress() error
+	// StopCompress terminates the compression subprocess gracefully.
+	StopCompress()
+}
+
+// SetCompressController injects a controller so apiCompressToggle can manage
+// the subprocess lifecycle in response to HTTP requests.
+func (s *Server) SetCompressController(c CompressController) {
+	s.compressCtl = c
 }
 
 func (s *Server) SetConfigPath(path string) {

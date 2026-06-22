@@ -67,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/ocgt/api/quota", s.apiQuota)
 	mux.HandleFunc("/ocgt/api/quota/refresh", s.apiRefreshQuota)
 	mux.HandleFunc("/ocgt/api/compress/toggle", s.apiCompressToggle)
+	mux.HandleFunc("/ocgt/api/compress/health", s.apiCompressHealth)
 	s.registerStatsRoutes(mux)
 
 	mux.HandleFunc("/", s.serveStatic)
@@ -1811,6 +1812,9 @@ func (s *Server) resolveQuotaCredentials() (cookie, workspaceID string) {
 }
 
 // apiCompressToggle toggles the compression setting and endpoint via POST.
+// When enabling, it also starts the subprocess via the injected CompressController;
+// when disabling, it stops the subprocess. Config is saved first so the toggle
+// persists even if subprocess management fails.
 func (s *Server) apiCompressToggle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("POST required"))
@@ -1839,9 +1843,87 @@ func (s *Server) apiCompressToggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	// Manage subprocess lifecycle to match the new config.
+	// Controller may be nil in pure-server (non-Wails) usage; in that case
+	// the config is still saved and applies on next startup.
+	var warning string
+	if s.compressCtl != nil {
+		if req.Compress {
+			if startErr := s.compressCtl.StartCompress(); startErr != nil {
+				log.Printf("[Compress] subprocess start failed: %v", startErr)
+				warning = "compress enabled but service failed to start: " + startErr.Error()
+			}
+		} else {
+			s.compressCtl.StopCompress()
+		}
+	} else {
+		warning = "compress toggle saved; restart ocgt to apply subprocess lifecycle"
+	}
+
+	resp := map[string]any{
 		"success":  true,
 		"compress": req.Compress,
 		"endpoint": endpoint,
+	}
+	if warning != "" {
+		resp["warning"] = warning
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// apiCompressHealth reports whether the compression service is actually running.
+// Pings the configured endpoint with a short-timeout GET; the Python service
+// responds 200 to any GET. Returns running=false (not an error) when the
+// service is unreachable so the frontend can show a status indicator.
+func (s *Server) apiCompressHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("GET required"))
+		return
+	}
+	s.configMu.RLock()
+	enabled := s.config.Compress
+	endpoint := s.config.CompressEndpoint
+	s.configMu.RUnlock()
+
+	if !enabled {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"enabled":  false,
+			"running":  false,
+			"endpoint": endpoint,
+		})
+		return
+	}
+
+	pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pingCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"enabled":  true,
+			"running":  false,
+			"endpoint": endpoint,
+			"error":    err.Error(),
+		})
+		return
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"enabled":  true,
+			"running":  false,
+			"endpoint": endpoint,
+			"error":    err.Error(),
+		})
+		return
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":  true,
+		"running":  resp.StatusCode == http.StatusOK,
+		"endpoint": endpoint,
+		"status":   resp.StatusCode,
 	})
 }
