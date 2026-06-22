@@ -674,6 +674,35 @@
                             </div>
                         </details>
 
+                        <!-- ── Compress Card: Headroom Compression ── -->
+                        <div class="sett-card sett-card--compress">
+                            <div class="sett-card__header">
+                                <div class="sett-card__icon sett-card__icon--compress">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+                                </div>
+                                <div class="sett-card__titles">
+                                    <h3>Headroom 压缩</h3>
+                                    <p>启用后，请求转发前自动压缩 messages，减少 token 消耗（需运行压缩服务）</p>
+                                </div>
+                            </div>
+                            <div class="sett-card__body">
+                                <div class="sett-env-toggles">
+                                    <label class="sett-env-chip" title="启用 Headroom 消息压缩">
+                                        <input type="checkbox" id="compress-toggle">
+                                        <span class="sett-env-chip__track"></span>
+                                        <span class="sett-env-chip__label">启用压缩</span>
+                                    </label>
+                                </div>
+                                <div class="sett-field-row sett-field-row--1" style="margin-top:12px;">
+                                    <div class="field">
+                                        <label for="compress-endpoint-input">压缩服务地址</label>
+                                        <input type="text" id="compress-endpoint-input" placeholder="http://127.0.0.1:8790">
+                                        <span class="field-error-text">请输入有效的 URL 地址</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- ── Sync Status Bar ── -->
                         <div class="sett-sync-bar" id="config-sync-strip">
                             <div class="sync-chip">

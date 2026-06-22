@@ -937,6 +937,8 @@ function cacheDom() {
     dom.btnSaveLogPrefs = document.getElementById('save-log-prefs-btn');
     dom.btnOpenLogDir = document.getElementById('open-log-dir-btn');
     dom.btnSaveAllConfig = document.getElementById('save-all-config-btn');
+    dom.compressToggle = document.getElementById('compress-toggle');
+    dom.compressEndpoint = document.getElementById('compress-endpoint-input');
 
     const syncModelsBtn = document.getElementById('btn-sync-models');
     if (syncModelsBtn) {
@@ -1825,6 +1827,14 @@ async function loadStatus() {
             }
         }
 
+        // Headroom compress
+        if (dom.compressToggle) {
+            dom.compressToggle.checked = systemStatus.compress === true;
+        }
+        if (dom.compressEndpoint && !document.activeElement.isSameNode(dom.compressEndpoint)) {
+            dom.compressEndpoint.value = systemStatus.compress_endpoint || 'http://127.0.0.1:8790';
+        }
+
         renderCompactEnvCode();
         updateConfigSyncStrip();
         updateRateLimitDisplay();
@@ -1991,7 +2001,9 @@ function getSettingsSnapshot() {
         envMaxMcpTokens: dom.envMaxMcpTokens ? dom.envMaxMcpTokens.value : '',
         envApiTimeout: dom.envApiTimeout ? dom.envApiTimeout.value : '',
         envMcpTimeout: dom.envMcpTimeout ? dom.envMcpTimeout.value : '',
-        closeBehavior: dom.inputCloseBehavior ? dom.inputCloseBehavior.value : ''
+        closeBehavior: dom.inputCloseBehavior ? dom.inputCloseBehavior.value : '',
+        compress: dom.compressToggle ? dom.compressToggle.checked : false,
+        compressEndpoint: dom.compressEndpoint ? dom.compressEndpoint.value : ''
     };
 }
 
@@ -2386,7 +2398,8 @@ function setupSettingsHandlers() {
         dom.envDisableNonEssential, dom.envEnableToolSearch, dom.envDisableAttribution, dom.envDisableThinking,
         dom.envMaxOutputTokens, dom.envMaxMcpTokens, dom.envApiTimeout, dom.envMcpTimeout,
         dom.inputCloseBehavior,
-        dom.inputCtxLengthSonnet, dom.inputCtxLengthHaiku, dom.inputCtxLengthOpus
+        dom.inputCtxLengthSonnet, dom.inputCtxLengthHaiku, dom.inputCtxLengthOpus,
+        dom.compressToggle, dom.compressEndpoint
     ];
     settingsInputs.forEach(el => {
         if (!el) return;
@@ -2624,6 +2637,17 @@ async function handleSaveConfig() {
             const ctxLengthsJSON = JSON.stringify(buildModelContextLengths(sonnet, haiku, opus));
             const res = await app.SaveProfileConfig(pName, key, defModel, sonnet, haiku, opus, timeoutSeconds, thinkingBudget, listenAddr, upstream, rateLimit, rateBurst, rateMinute || '0', claudeEnvJSON, ctxLengthsJSON, quotaCookie, quotaWorkspace);
             if (res === 'success') {
+                // Save Headroom compress settings via REST API
+                try {
+                    await apiFetch('/ocgt/api/compress/toggle', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            compress: dom.compressToggle ? dom.compressToggle.checked : false,
+                            endpoint: dom.compressEndpoint ? dom.compressEndpoint.value.trim() : 'http://127.0.0.1:8790'
+                        }),
+                    });
+                } catch (_) { /* non-critical */ }
                 if (dom.inputCloseBehavior && typeof app.SavePreferences === 'function') {
                     const prefRes = await app.SavePreferences(normalizeCloseBehavior(dom.inputCloseBehavior.value));
                     if (prefRes !== 'success') throw new Error(prefRes);

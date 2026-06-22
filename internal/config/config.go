@@ -29,6 +29,7 @@ const (
 	AuthModeAPIKey  = "x-api-key" // Send only X-Api-Key + Anthropic-Version (genuine Anthropic API / new-api style gateways)
 	AuthModeBoth    = "both"      // Send both headers (compatibility fallback for ambiguous upstreams)
 	DefaultAuthMode = AuthModeBearer
+	DefaultCompressEndpoint = "http://127.0.0.1:8790"
 )
 
 type Config struct {
@@ -45,6 +46,9 @@ type Config struct {
 	RateLimitBurst          int                `json:"rate_limit_burst,omitempty"`        // Rate limit: max burst size per IP
 	RateLimitPerMinute      int                `json:"rate_limit_per_minute,omitempty"`   // Quota protection: max requests per minute (0 = unlimited)
 	ClaudeEnv               map[string]string  `json:"claude_env,omitempty"`              // User-editable Claude Code env template
+	// Headroom compression settings
+	Compress          bool   `json:"compress,omitempty"`            // Enable Headroom message compression
+	CompressEndpoint  string `json:"compress_endpoint,omitempty"`   // Headroom compression service URL (default: http://127.0.0.1:8790)
 }
 
 // Profile holds configuration for a specific API backend.
@@ -268,6 +272,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Upstream == "" {
 		c.Upstream = DefaultUpstream
+	}
+	if c.CompressEndpoint == "" {
+		c.CompressEndpoint = DefaultCompressEndpoint
 	}
 	if c.RequestTimeoutSeconds == 0 {
 		c.RequestTimeoutSeconds = DefaultRequestTimeoutSeconds

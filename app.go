@@ -37,6 +37,10 @@ type App struct {
 	forceQuit     atomic.Bool
 	setupTrayOnce sync.Once
 	exitOnce      sync.Once
+
+	// Headroom compress subprocess management
+	compressCmd     *exec.Cmd
+	compressCleanup func()
 }
 
 type trayAction int
@@ -59,6 +63,9 @@ var appIconPng []byte
 
 //go:embed build/windows/icon.ico
 var appIconIco []byte
+
+//go:embed compress_server.py
+var compressScript string
 
 
 func (a *App) showMainWindow(center bool) {
@@ -169,6 +176,13 @@ func (a *App) startup(ctx context.Context) {
 			log.Println("[GUI proxy] integration resync error:", errStr)
 		}
 
+		// 5. Auto-start Headroom compress service if enabled
+		if cfg.Compress {
+			if err := a.startCompressService(emitError); err != nil {
+				log.Println("[GUI proxy] compress service start error:", err)
+			}
+		}
+
 		// 4. Listen and Serve with cancellation context
 		proxyCtx, cancel := context.WithCancel(context.Background())
 		a.cancelFunc = cancel
@@ -210,9 +224,79 @@ func (a *App) shutdown(ctx context.Context) {
 	close(a.quitCh)
 	// Quit systray if supported
 	a.quitSystray()
+	// Kill compress subprocess
+	a.stopCompressService()
 	if a.cancelFunc != nil {
 		log.Println("[GUI proxy] shutting down background proxy server...")
 		a.cancelFunc()
+	}
+}
+
+// startCompressService launches the Headroom compression subprocess.
+// It writes the embedded Python script to a temp file and runs it with python.
+func (a *App) startCompressService(emitError func(string)) error {
+	// Write embedded script to temp file
+	tmpFile, err := os.CreateTemp("", "headroom-compress-*.py")
+	if err != nil {
+		return fmt.Errorf("create temp script: %w", err)
+	}
+	scriptPath := tmpFile.Name()
+	if _, err := tmpFile.WriteString(compressScript); err != nil {
+		tmpFile.Close()
+		os.Remove(scriptPath)
+		return fmt.Errorf("write temp script: %w", err)
+	}
+	tmpFile.Close()
+
+	// Also try .exe version first (for PyInstaller standalone)
+	exePath := scriptPath[:len(scriptPath)-3] + ".exe"
+	// Determine Python executable (Windows may have py, python3, or python)
+	pythonExe := "python"
+	for _, candidate := range []string{"py", "python3", "python"} {
+		if path, err := exec.LookPath(candidate); err == nil {
+			pythonExe = path
+			break
+		}
+	}
+	cmd := exec.Command(pythonExe, scriptPath)
+	if _, err := os.Stat(exePath); err == nil {
+		cmd = exec.Command(exePath)
+		os.Remove(scriptPath) // no longer needed
+	}
+
+	cmd.Stdout = log.Writer()
+	cmd.Stderr = log.Writer()
+
+	if err := cmd.Start(); err != nil {
+		os.Remove(scriptPath)
+		return fmt.Errorf("start compress: %w", err)
+	}
+
+	a.compressCmd = cmd
+	a.compressCleanup = func() {
+		_ = os.Remove(scriptPath)
+	}
+
+	log.Printf("[Compress] Headroom compress service started (PID %d)", cmd.Process.Pid)
+	return nil
+}
+
+// stopCompressService gracefully stops the Headroom compression subprocess.
+func (a *App) stopCompressService() {
+	if a.compressCmd != nil && a.compressCmd.Process != nil {
+		log.Printf("[Compress] stopping compress service (PID %d)...", a.compressCmd.Process.Pid)
+		cmd := a.compressCmd
+		_ = cmd.Process.Signal(os.Interrupt)
+		go func() {
+			timer := time.AfterFunc(3*time.Second, func() { _ = cmd.Process.Kill() })
+			_ = cmd.Wait()
+			timer.Stop()
+		}()
+		a.compressCmd = nil
+	}
+	if a.compressCleanup != nil {
+		a.compressCleanup()
+		a.compressCleanup = nil
 	}
 }
 
