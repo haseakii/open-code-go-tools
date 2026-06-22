@@ -37,6 +37,11 @@ type App struct {
 	forceQuit     atomic.Bool
 	setupTrayOnce sync.Once
 	exitOnce      sync.Once
+
+	// Headroom compress subprocess management
+	compressMu      sync.Mutex
+	compressCmd     *exec.Cmd
+	compressCleanup func()
 }
 
 type trayAction int
@@ -216,6 +221,74 @@ func (a *App) shutdown(ctx context.Context) {
 	}
 }
 
+// startCompressService launches the Headroom compression subprocess.
+// It writes the embedded Python script to a temp file and runs it with python.
+func (a *App) startCompressService(emitError func(string)) error {
+	// Write embedded script to temp file
+	tmpFile, err := os.CreateTemp("", "headroom-compress-*.py")
+	if err != nil {
+		return fmt.Errorf("create temp script: %w", err)
+	}
+	scriptPath := tmpFile.Name()
+	if _, err := tmpFile.WriteString(compressScript); err != nil {
+		tmpFile.Close()
+		os.Remove(scriptPath)
+		return fmt.Errorf("write temp script: %w", err)
+	}
+	tmpFile.Close()
+
+	// Also try .exe version first (for PyInstaller standalone)
+	exePath := scriptPath[:len(scriptPath)-3] + ".exe"
+	// Determine Python executable (Windows may have py, python3, or python)
+	pythonExe := "python"
+	for _, candidate := range []string{"py", "python3", "python"} {
+		if path, err := exec.LookPath(candidate); err == nil {
+			pythonExe = path
+			break
+		}
+	}
+	cmd := exec.Command(pythonExe, scriptPath)
+	if _, err := os.Stat(exePath); err == nil {
+		cmd = exec.Command(exePath)
+		os.Remove(scriptPath) // no longer needed
+	}
+
+	cmd.Stdout = log.Writer()
+	cmd.Stderr = log.Writer()
+
+	if err := cmd.Start(); err != nil {
+		os.Remove(scriptPath)
+		return fmt.Errorf("start compress: %w", err)
+	}
+
+	a.compressCmd = cmd
+	a.compressCleanup = func() {
+		_ = os.Remove(scriptPath)
+	}
+
+	log.Printf("[Compress] Headroom compress service started (PID %d)", cmd.Process.Pid)
+	return nil
+}
+
+// stopCompressService gracefully stops the Headroom compression subprocess.
+func (a *App) stopCompressService() {
+	if a.compressCmd != nil && a.compressCmd.Process != nil {
+		log.Printf("[Compress] stopping compress service (PID %d)...", a.compressCmd.Process.Pid)
+		cmd := a.compressCmd
+		_ = cmd.Process.Signal(os.Interrupt)
+		go func() {
+			timer := time.AfterFunc(3*time.Second, func() { _ = cmd.Process.Kill() })
+			_ = cmd.Wait()
+			timer.Stop()
+		}()
+		a.compressCmd = nil
+	}
+	if a.compressCleanup != nil {
+		a.compressCleanup()
+		a.compressCleanup = nil
+	}
+}
+
 // GetListenAddress returns the actual proxy listen address dynamically
 // GetLocalToken returns the local auth token for API requests.
 func (a *App) GetLocalToken() string {
@@ -357,7 +430,10 @@ func (a *App) SaveProfileConfig(profileName, apiKey, defaultModel, sonnetAlias, 
 		a.srv.ApplyConfig(cfg)
 	}
 	if errStr := a.SyncConfiguredIntegrations(); errStr != "success" {
-		return errStr
+		log.Println("[GUI proxy] integration sync warning:", errStr)
+		if a.ctx != nil {
+			wailsruntime.EventsEmit(a.ctx, "proxy-error", errStr)
+		}
 	}
 
 	return "success"

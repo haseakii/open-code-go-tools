@@ -478,6 +478,92 @@ func (s *Server) buildCandidateModels(payloadModel string, profile config.Profil
 	return candidates
 }
 
+// errCompressDisabled is returned by callHeadroomCompress when compression is disabled in config.
+var errCompressDisabled = errors.New("compress disabled")
+
+const compressRequestTimeout = 10 * time.Second
+
+// callHeadroomCompress sends messages to the Headroom compression service and returns compressed messages.
+// The compression service must be running at s.config.CompressEndpoint.
+func (s *Server) callHeadroomCompress(ctx context.Context, msgs []anthropicMsg) ([]anthropicMsg, error) {
+	s.configMu.RLock()
+	enabled := s.config.Compress
+	endpoint := s.config.CompressEndpoint
+	s.configMu.RUnlock()
+	if !enabled || len(msgs) == 0 {
+		return nil, errCompressDisabled
+	}
+	if _, err := validateCompressEndpoint(endpoint); err != nil {
+		return nil, err
+	}
+
+	body, err := json.Marshal(map[string]any{"messages": msgs})
+	if err != nil {
+		return nil, fmt.Errorf("compress marshal: %w", err)
+	}
+
+	compressCtx, cancel := context.WithTimeout(ctx, compressRequestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(compressCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("compress request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.clientSnapshot().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("compress call: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("compress read: %w", err)
+	}
+
+	var result struct {
+		Compressed []anthropicMsg `json:"compressed"`
+		Error      string         `json:"error,omitempty"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return nil, fmt.Errorf("compress unmarshal: %w", err)
+	}
+	if result.Error != "" {
+		return nil, fmt.Errorf("compress error: %s", result.Error)
+	}
+	if len(result.Compressed) == 0 {
+		return nil, fmt.Errorf("compress returned empty messages")
+	}
+
+	log.Printf("[Compress] %d → %d messages (%.0f%% reduction)",
+		len(msgs), len(result.Compressed),
+		100*(1-float64(len(result.Compressed))/float64(len(msgs))))
+	return result.Compressed, nil
+}
+
+func validateCompressEndpoint(endpoint string) (string, error) {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return "", errors.New("compress endpoint is required")
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "", fmt.Errorf("invalid compress endpoint: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("compress endpoint must use http or https")
+	}
+	if u.User != nil {
+		return "", fmt.Errorf("compress endpoint must not include credentials")
+	}
+	host := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(host)
+	if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return "", fmt.Errorf("compress endpoint must point to localhost or a loopback address")
+	}
+	return endpoint, nil
+}
+
 func (s *Server) forwardAnthropicMessages(w http.ResponseWriter, r *http.Request, profile config.Profile, payload anthropicRequest, original []byte) {
 	// Track in-flight streaming requests for graceful shutdown.
 	s.wg.Add(1)
@@ -1653,4 +1739,49 @@ func (s *Server) resolveQuotaCredentials() (cookie, workspaceID string) {
 		workspaceID = profile.QuotaWorkspaceID
 	}
 	return
+}
+
+// apiCompressToggle toggles the compression setting and endpoint via POST.
+func (s *Server) apiCompressToggle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, fmt.Errorf("POST required"))
+		return
+	}
+	var req struct {
+		Compress bool   `json:"compress"`
+		Endpoint string `json:"endpoint"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, MaxBodySize)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	endpoint := ""
+	if strings.TrimSpace(req.Endpoint) != "" {
+		var err error
+		endpoint, err = validateCompressEndpoint(req.Endpoint)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+
+	s.configMu.Lock()
+	s.config.Compress = req.Compress
+	if endpoint != "" {
+		s.config.CompressEndpoint = endpoint
+	}
+	err := s.config.Save(s.configPath)
+	savedEndpoint := s.config.CompressEndpoint
+	s.configMu.Unlock()
+
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, fmt.Errorf("failed to save config: %w", err))
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"success":  true,
+		"compress": req.Compress,
+		"endpoint": savedEndpoint,
+	})
 }

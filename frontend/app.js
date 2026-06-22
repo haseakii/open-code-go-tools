@@ -1716,7 +1716,7 @@ function applyDynamicClaudeEnv(env, client) {
     } else {
         env.ANTHROPIC_API_KEY = 'ocgt-local-proxy';
     }
-    
+
     return env;
 }
 
@@ -2598,6 +2598,32 @@ async function handleSaveConfig() {
             const claudeEnvJSON = JSON.stringify(claudeEnvTemplate);
             const res = await app.SaveProfileConfig(pName, key, defModel, sonnet, haiku, opus, timeoutSeconds, thinkingBudget, listenAddr, upstream, rateLimit, rateBurst, rateMinute || '0', claudeEnvJSON, quotaCookie, quotaWorkspace);
             if (res === 'success') {
+                // Save Headroom compress settings via REST API
+                try {
+                    const compressEnabled = dom.compressToggle ? dom.compressToggle.checked : false;
+                    const compressEndpoint = dom.compressEndpoint ? dom.compressEndpoint.value.trim() : 'http://127.0.0.1:8790';
+                    const compressResp = await apiFetch('/ocgt/api/compress/toggle', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            compress: compressEnabled,
+                            endpoint: compressEndpoint
+                        }),
+                    });
+                    if (!compressResp.ok) {
+                        const message = await compressResp.text();
+                        throw new Error(message || 'compress settings save failed');
+                    }
+                    if (!compressEnabled) {
+                        const svcRes = await callWails('StopCompressService');
+                        if (svcRes !== 'success') throw new Error(svcRes);
+                    } else if (compressEndpoint === 'http://127.0.0.1:8790') {
+                        const svcRes = await callWails('EnsureCompressService');
+                        if (svcRes !== 'success') throw new Error(svcRes);
+                    }
+                } catch (err) {
+                    throw new Error('compress settings save failed: ' + (err.message || err));
+                }
                 if (dom.inputCloseBehavior && typeof app.SavePreferences === 'function') {
                     const prefRes = await app.SavePreferences(normalizeCloseBehavior(dom.inputCloseBehavior.value));
                     if (prefRes !== 'success') throw new Error(prefRes);
@@ -2638,6 +2664,18 @@ async function handleSaveConfig() {
                 })
             });
             if (resp.ok) {
+                const compressResp = await apiFetch('/ocgt/api/compress/toggle', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        compress: dom.compressToggle ? dom.compressToggle.checked : false,
+                        endpoint: dom.compressEndpoint ? dom.compressEndpoint.value.trim() : 'http://127.0.0.1:8790'
+                    })
+                });
+                if (!compressResp.ok) {
+                    const message = await compressResp.text();
+                    throw new Error(message || 'compress settings save failed');
+                }
                 setButtonState(dom.btnSaveAllConfig, 'success');
                 clearChangesDetected();
                 toastI18n('toast_saved', 'success');
